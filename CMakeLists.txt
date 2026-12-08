@@ -35,7 +35,7 @@ pico_sdk_init()
 
 # Add executable. Default name is the project name, version 0.1
 
-add_executable(4607FinalProject 4607FinalProject.c bno08x.c imu.c )
+add_executable(4607FinalProject 4607FinalProject.c bno08x.c imu.c ble_hid.c )
 
 # CEVA SH2 driver (plain C) used by bno08x.c
 add_subdirectory(sh2)
@@ -51,18 +51,25 @@ pico_enable_stdio_usb(4607FinalProject 1)
 target_link_libraries(4607FinalProject
         pico_stdlib)
 
-# Add the standard include files to the build
+# Add the standard include files to the build (also where BTstack finds btstack_config.h)
 target_include_directories(4607FinalProject PRIVATE
         ${CMAKE_CURRENT_LIST_DIR}
 )
 
 
 # Add any user requested libraries
-target_link_libraries(4607FinalProject 
+target_link_libraries(4607FinalProject
         hardware_i2c
-        pico_cyw43_arch_none
+        pico_cyw43_arch_none   # CYW43 radio without Wi-Fi networking (lwIP)
+        pico_btstack_cyw43     # Bluetooth through the CYW43
+        pico_btstack_ble       # Bluetooth LE
         sh2
         )
+
+# Builds glove_gatt.h (the BLE services) from glove_gatt.gatt
+pico_btstack_make_gatt_header(4607FinalProject PRIVATE
+        ${CMAKE_CURRENT_LIST_DIR}/glove_gatt.gatt
+)
 
 pico_add_extra_outputs(4607FinalProject)
 

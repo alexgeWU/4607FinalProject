@@ -4,9 +4,11 @@ A glove that reads American Sign Language letters and can act as an air mouse,
 built on a **Raspberry Pi Pico 2 W**. A **BNO08x IMU** on the back of the hand
 reports hand orientation; flex sensors for the fingers come next.
 
-**Current stage:** IMU hand-pose detection. The Pico reports which way the palm
+**Current stage:** IMU hand-pose detection, plus the glove showing up on the
+computer as a Bluetooth keyboard + mouse. The Pico reports which way the palm
 and fingers point (up / down / away / toward / left / right) and whether the
-hand is holding still.
+hand is holding still. Keys and mouse input come from a serial test console
+until the flex sensors and air mouse exist.
 
 ## Hardware
 
@@ -27,15 +29,51 @@ Open the folder in VS Code with the **Raspberry Pi Pico** extension (Pico SDK
 "No accessible RP-series devices", hold **BOOTSEL** while plugging the Pico
 in and run again.
 
-## Serial output
+## Bluetooth keyboard + mouse
+
+The glove advertises as **ASL Glove**. Pair it from the computer's Bluetooth
+settings (no PIN). It is one device that is both a keyboard and a mouse, and
+the computer reconnects by itself after a reboot. If pairing breaks after
+reflashing, remove "ASL Glove" from the computer's Bluetooth list and pair
+again.
+
+On-board LED:
+
+| LED | Meaning |
+|-----|---------|
+| slow blink (1 Hz) | waiting for a computer to connect |
+| fast blink (5 Hz) | connected, but the IMU is missing |
+| on | connected and the IMU works |
+
+## Missing IMU
+
+The program never waits for the IMU. If it isn't found at start-up, or stops
+sending for 500 ms, `imu.ok` goes false, all IMU values are cleared, and the
+Pico looks for it again every second (well under 1 ms per try while nothing
+is wired). It reconnects on its own when the IMU comes back.
+
+`IMU_REQUIRED` in `4607FinalProject.c` picks what happens meanwhile:
+
+- `0` (testing): everything that doesn't need the IMU keeps working
+- `1`: no keys or mouse input are sent until the IMU is back; Bluetooth stays
+  connected
+
+## Serial output and test console
 
 Set `OUTPUT_CSV` in `4607FinalProject.c`:
 
-- `0`: readable screen for a serial monitor (pose, still/moving, raw values)
+- `0`: readable screen for a serial monitor (Bluetooth/IMU status, pose,
+  still/moving, raw values)
 - `1`: CSV stream for the recording tool below
 
-While running, type `z` in the serial monitor to re-zero the heading (the
-direction the fingers point becomes "away").
+Typed into the serial monitor:
+
+| Mode | Keys |
+|------|------|
+| command (default) | `w` `a` `s` `d` move the cursor, `l` / `r` click, `z` re-zeros the heading (the direction the fingers point becomes "away") |
+| type | every character is typed on the connected computer |
+
+`` ` `` (backtick) switches between the two modes.
 
 ## Hand pose
 
@@ -66,10 +104,12 @@ zeros the heading, `SPACE` drops a marker, `q` stops and saves to
 
 | File | What it does |
 |------|--------------|
-| `4607FinalProject.c` | `main()`: wiring config, start-up, output loop |
-| `imu_config.h` | Which IMU reports are on, and their rates |
-| `imu.c` / `imu.h` | Reads the IMU, works out hand pose and stillness, prints / CSV |
+| `4607FinalProject.c` | `main()`: wiring config, start-up, `IMU_REQUIRED`, LED, serial console, main loop |
+| `imu.c` / `imu.h` | Which IMU reports are on; reads the IMU, finds/loses it, works out hand pose and stillness, prints / CSV |
 | `bno08x.c` / `bno08x.h` | Minimal BNO08x driver: I2C + reset pin glue for the SH-2 library |
+| `ble_hid.c` / `ble_hid.h` | Bluetooth LE keyboard + mouse (from the BTstack HOG demos) |
+| `glove_gatt.gatt` | The BLE services; CMake turns it into `glove_gatt.h` |
+| `btstack_config.h` | BTstack build options (BLE peripheral only) |
 | `sh2/` | CEVA (Hillcrest) SH-2 sensor hub library, unmodified, Apache-2.0 (see `sh2/include/NOTICE.txt`) |
 | `tools/imu_logger.py` | Records and plots IMU data on the computer |
 | `recordings/` | Saved recordings (CSV) |

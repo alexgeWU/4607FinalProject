@@ -17,6 +17,9 @@
 
 static bno08x_config_t s_cfg;
 static bool s_reset_occurred;     // set by on_async_event(), cleared by bno08x_was_reset()
+static bool s_open;               // SH-2 link is open. The SH-2 library crashes if
+                                  // used while closed, and has room for only one
+                                  // open link, so every call checks this first.
 
 // ---------------------------------------------------------------------------
 // Reading queue (ring buffer)
@@ -127,7 +130,7 @@ static void on_sensor_event(void *cookie, sh2_SensorEvent_t *event) {
 // Public API
 // ---------------------------------------------------------------------------
 
-bool bno08x_init(const bno08x_config_t *cfg) {
+static void setup_pins(const bno08x_config_t *cfg) {
     s_cfg = *cfg;
 
     i2c_init(s_cfg.i2c, s_cfg.baud);
@@ -139,6 +142,20 @@ bool bno08x_init(const bno08x_config_t *cfg) {
     gpio_init(s_cfg.rst_pin);
     gpio_set_dir(s_cfg.rst_pin, GPIO_OUT);
     gpio_put(s_cfg.rst_pin, 1);
+}
+
+bool bno08x_probe(const bno08x_config_t *cfg) {
+    setup_pins(cfg);
+    // A 1-byte read: a missing sensor doesn't acknowledge its address, so this
+    // fails at once. (The BNO08x restarts its header on every read, so a short
+    // read does no harm, and init resets the chip anyway.)
+    uint8_t byte;
+    return i2c_read_timeout_us(s_cfg.i2c, s_cfg.addr, &byte, 1, false, I2C_TIMEOUT_US) == 1;
+}
+
+bool bno08x_init(const bno08x_config_t *cfg) {
+    bno08x_close();   // the SH-2 library can only have one link open
+    setup_pins(cfg);
 
     if (sh2_open(&s_hal, on_async_event, NULL) != SH2_OK) return false;
 
@@ -153,10 +170,19 @@ bool bno08x_init(const bno08x_config_t *cfg) {
     sh2_setSensorCallback(on_sensor_event, NULL);
     s_head = s_tail = s_count = 0;
     s_reset_occurred = false;   // the reset we just did on purpose isn't news
+    s_open = true;
     return true;
 }
 
+void bno08x_close(void) {
+    if (!s_open) return;
+    sh2_close();
+    s_open = false;
+    s_head = s_tail = s_count = 0;   // readings from the old link are stale
+}
+
 bool bno08x_enable_report(sh2_SensorId_t sensor, uint32_t interval_us) {
+    if (!s_open) return false;
     sh2_SensorConfig_t config;
     memset(&config, 0, sizeof config);
     config.reportInterval_us = interval_us;
@@ -164,6 +190,7 @@ bool bno08x_enable_report(sh2_SensorId_t sensor, uint32_t interval_us) {
 }
 
 bool bno08x_poll(sh2_SensorValue_t *out) {
+    if (!s_open) return false;
     // Only read from the sensor once everything already queued is handed out.
     if (s_count == 0)
         sh2_service();   // reads one packet -> on_sensor_event() per report in it

@@ -1,0 +1,35 @@
+// BLE services of the glove. CMake turns this into glove_gatt.h
+// (pico_btstack_make_gatt_header in CMakeLists.txt).
+
+PRIMARY_SERVICE, GAP_SERVICE
+// Keep the name the same as k_adv_data[] in ble_hid.c
+CHARACTERISTIC, GAP_DEVICE_NAME, READ, "ASL Glove"
+// GAP Appearance: generic HID device = 0x03C0
+CHARACTERISTIC, GAP_APPEARANCE, READ, C0 03
+
+// Required for a BLE HID device by the HID over GATT profile
+#import <battery_service.gatt>
+#import <device_information_service.gatt>
+
+// HID service: BTstack's hids.gatt cut down to report mode only (no boot
+// protocol, no keyboard LED report), with one REPORT characteristic per input
+// report in the HID descriptor in ble_hid.c.
+// REPORT_REFERENCE = report id, type (1 = input).
+// If you add a report here, also raise the size of s_reports[] in ble_hid.c.
+PRIMARY_SERVICE, ORG_BLUETOOTH_SERVICE_HUMAN_INTERFACE_DEVICE
+
+// Keyboard: report id 1
+CHARACTERISTIC, ORG_BLUETOOTH_CHARACTERISTIC_REPORT, DYNAMIC | READ | WRITE | NOTIFY | ENCRYPTION_KEY_SIZE_16,
+REPORT_REFERENCE, READ, 1, 1
+
+// Mouse: report id 2
+CHARACTERISTIC, ORG_BLUETOOTH_CHARACTERISTIC_REPORT, DYNAMIC | READ | WRITE | NOTIFY | ENCRYPTION_KEY_SIZE_16,
+REPORT_REFERENCE, READ, 2, 1
+
+CHARACTERISTIC, ORG_BLUETOOTH_CHARACTERISTIC_REPORT_MAP, DYNAMIC | READ,
+// bcdHID = 0x101 (v1.0.1), bCountryCode 0, remote wakeable = 0 | normally connectable 2
+CHARACTERISTIC, ORG_BLUETOOTH_CHARACTERISTIC_HID_INFORMATION, READ, 01 01 00 02
+CHARACTERISTIC, ORG_BLUETOOTH_CHARACTERISTIC_HID_CONTROL_POINT, DYNAMIC | WRITE_WITHOUT_RESPONSE,
+
+PRIMARY_SERVICE, GATT_SERVICE
+CHARACTERISTIC, GATT_DATABASE_HASH, READ,

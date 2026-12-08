@@ -25,16 +25,26 @@ typedef struct {
     uint8_t addr;      // 0x4A (SA0/DI pin low) or 0x4B (SA0 high)
 } bno08x_config_t;
 
-// Set up I2C + RST, reset the sensor and open the SH-2 link.
-// Returns true if the sensor answered at cfg->addr.
+// Set up I2C + RST and check whether anything answers at cfg->addr.
+// Takes well under 1 ms, so it is cheap enough to call before every
+// bno08x_init() attempt (a failed init blocks for ~0.4 s).
+bool bno08x_probe(const bno08x_config_t *cfg);
+
+// Set up I2C + RST, reset the sensor and open the SH-2 link (closing any
+// earlier one first). Returns true if the sensor answered at cfg->addr.
 bool bno08x_init(const bno08x_config_t *cfg);
+
+// Close the SH-2 link, e.g. after the sensor stopped answering. Safe to call
+// when nothing is open. bno08x_poll() returns false until the next init.
+void bno08x_close(void);
 
 // Ask the sensor to send a report (e.g. SH2_GAME_ROTATION_VECTOR) every interval_us microseconds.
 bool bno08x_enable_report(sh2_SensorId_t sensor, uint32_t interval_us);
 
 // Call often from the main loop. Returns true and fills *out with ONE reading
 // (oldest first); check out->sensorId to see which report it is. Keep calling
-// until it returns false to drain everything waiting.
+// until it returns false to drain everything waiting. Returns false if no
+// sensor is open (init failed, or bno08x_close() was called).
 bool bno08x_poll(sh2_SensorValue_t *out);
 
 // True (once) if the sensor reset itself since the last call. A reset turns

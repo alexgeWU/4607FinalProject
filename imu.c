@@ -2,20 +2,56 @@
 // imu.c - implementation of the high-level IMU interface (see imu.h).
 //
 // PURPOSE
-//   - imu_init():   find the BNO08x on I2C and enable the reports chosen in
-//                   imu_config.h (k_reports[] table below).
+//   - imu_init():   one quick try to find the BNO08x on I2C and enable the
+//                   reports chosen below (k_reports[] table).
 //   - imu_update(): drain every waiting report and copy it into imu_data_t
 //                   (handle_report() below). Re-enables reports after a sensor
-//                   reset, because a reset clears them.
+//                   reset, because a reset clears them. Notices a missing or
+//                   lost sensor and keeps looking for it (connection section).
 //   - imu_print() / imu_csv_*(): output for the serial monitor or for
 //                   tools/imu_logger.py.
 //
 //   - hand pose (palm/finger direction) from the quaternion, then the ADDED
 //     section: pose smoothing + stillness check from the gyro.
-//
-// CURRENT SETUP
-//   Handles Game Rotation Vector, Gravity and Gyroscope (calibrated) only.
 // =============================================================================
+
+// =============================================================================
+// Report settings - which BNO08x reports are turned on, and how fast.
+//
+// PURPOSE
+//   This is the only place you edit to change what the IMU sends. Each line is
+//   one BNO08x (SH-2) report; the value is its rate in Hz, or OFF.
+//   Setting one to OFF stops it on the sensor and drops it from the serial
+//   screen and the CSV stream for tools/imu_logger.py.
+//
+// CURRENT SETUP (IMU on the back of the hand)
+//     Game Rotation Vector  -> quaternion -> hand pose (palm/finger direction)
+//     Gravity               -> which way "down" is in the sensor frame
+//     Gyroscope calibrated  -> stillness check (later: air-mouse cursor speed)
+//   Letter logic runs on the Pico, not the IMU.
+// =============================================================================
+
+#define OFF 0     // report disabled
+#define ON  100   // default rate, Hz (one sample every 10 ms)
+
+// Game Rotation Vector: accel + gyro fused on the chip, NO magnetometer.
+// Smooth and unaffected by laptops/wires/magnets near the hand. Yaw starts at 0
+// at power-up and drifts slowly; roll/pitch stay locked to gravity and do not
+// drift. Fills imu.quat (and from it the hand pose). Max ~400 Hz.
+#define IMU_GAME_ROTATION_VECTOR_HZ   ON
+
+// Gravity: the gravity part of acceleration, m/s^2, in the sensor's own frame
+// (length ~9.8). Says which way the back of the hand faces relative to down,
+// with no angle wrap-around and no gimbal lock near pitch +/-90 deg.
+// Fills imu.gravity.
+#define IMU_GRAVITY_HZ                ON
+
+// Gyroscope (calibrated): rotation speed around each sensor axis, rad/s
+// (shown in deg/s on screen and in the CSV), with the chip's bias removed.
+// Stops at ~0 when the hand stops. Fills imu.gyro. Max ~400 Hz.
+#define IMU_GYROSCOPE_CALIBRATED_HZ   ON
+
+
 #include "imu.h"
 
 #include <stdio.h>
@@ -44,13 +80,48 @@ static void enable_reports(void) {
     }
 }
 
-void imu_init(const bno08x_config_t *cfg) {
-    while (!bno08x_init(cfg)) {
-        printf("BNO08x not answering at 0x%02X. Check wiring.\n", cfg->addr);
-        sleep_ms(1000);
-    }
-    printf("BNO08x ready at 0x%02X\n", cfg->addr);
+// ---------------------------------------------------------------------------
+// Connection: the program never waits for the sensor. A missing sensor is
+// retried every IMU_RETRY_MS, a silent one is dropped after IMU_TIMEOUT_MS.
+// A retry with nothing wired costs well under 1 ms (bno08x_probe). Only a
+// full bno08x_init() is slow (~0.4 s, it resets the chip), and that only
+// runs once something answers on I2C.
+// ---------------------------------------------------------------------------
+#define IMU_TIMEOUT_MS  500    // no reading for this long -> sensor counted as lost
+                               // (reports come every 10 ms, so this is ~50 missed)
+#define IMU_RETRY_MS    1000   // how often to look for a missing sensor
+
+static const bno08x_config_t *s_cfg;
+static uint32_t s_last_try_ms;
+
+static uint32_t now_ms(void) {
+    return to_ms_since_boot(get_absolute_time());
+}
+
+static bool try_connect(imu_data_t *d) {
+    s_last_try_ms = now_ms();
+    if (!bno08x_probe(s_cfg) || !bno08x_init(s_cfg)) return false;
     enable_reports();
+    d->ok = true;
+    d->last_report_ms = now_ms();   // counts as a reading: gives the first one time to arrive
+    return true;
+}
+
+// Old readings must not be used once the sensor is gone, so clear them all
+// (ok = false, still = false, pose = BETWEEN, heading not set).
+static void go_offline(imu_data_t *d) {
+    bno08x_close();
+    *d = (imu_data_t){0};
+}
+
+void imu_init(imu_data_t *d, const bno08x_config_t *cfg) {
+    s_cfg = cfg;
+    *d = (imu_data_t){0};
+    if (try_connect(d))
+        printf("IMU: BNO08x ready at 0x%02X\n", cfg->addr);
+    else
+        printf("IMU: no BNO08x at 0x%02X - running without it, retrying every %d ms\n",
+               cfg->addr, IMU_RETRY_MS);
 }
 
 static inline void set_vec3(imu_vec3_t *dst, float x, float y, float z) {
@@ -83,17 +154,34 @@ static void handle_report(imu_data_t *d, const sh2_SensorValue_t *v) {
 static void update_pose_and_stillness(imu_data_t *d);   // ADDED section, below
 
 void imu_update(imu_data_t *d) {
+    uint32_t now = now_ms();
+
+    if (!d->ok) {
+        if (now - s_last_try_ms >= IMU_RETRY_MS && try_connect(d))
+            printf("IMU: BNO08x connected at 0x%02X\n", s_cfg->addr);
+        return;
+    }
+
     // If the sensor reset itself, its report settings are gone - turn them back on.
     if (bno08x_was_reset()) {
-        printf("BNO08x reset, re-enabling reports\n");
+        printf("IMU: BNO08x reset, re-enabling reports\n");
         enable_reports();
         d->heading_set = false;   // its yaw restarts from 0, so the old "away" is wrong
     }
 
     // Drain every reading that's waiting.
     sh2_SensorValue_t v;
-    while (bno08x_poll(&v))
+    while (bno08x_poll(&v)) {
         handle_report(d, &v);
+        d->last_report_ms = now;
+    }
+
+    if (now - d->last_report_ms >= IMU_TIMEOUT_MS) {
+        printf("IMU: no data for %d ms - lost, running without it\n", IMU_TIMEOUT_MS);
+        go_offline(d);
+        s_last_try_ms = now;      // wait a full retry period before looking again
+        return;
+    }
 
     update_pose_and_stillness(d);   // ADDED
 }
@@ -131,6 +219,7 @@ static void to_room(const imu_quat_t *q, const float v[3], float out[3]) {
 }
 
 bool imu_zero_heading(imu_data_t *d) {
+    if (!d->ok) return false;
     float f[3];
     to_room(&d->quat, k_finger_axis, f);
     if (f[0] * f[0] + f[1] * f[1] < 0.25f) return false;   // fingers ~vertical: no heading to take
@@ -219,6 +308,11 @@ static void update_pose_and_stillness(imu_data_t *d) {
 // ---------------------------------------------------------------------------
 
 void imu_print(const imu_data_t *d) {
+    if (!d->ok) {
+        printf("IMU    offline - no BNO08x at 0x%02X, retrying every %d ms\n",
+               s_cfg->addr, IMU_RETRY_MS);
+        return;
+    }
     if (IMU_GAME_ROTATION_VECTOR_HZ) {
         printf("Quat  r %6.3f  i %6.3f  j %6.3f  k %6.3f  (accuracy %u/3)\n",
                d->quat.r, d->quat.i, d->quat.j, d->quat.k, d->accuracy);
