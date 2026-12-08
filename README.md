@@ -42,8 +42,17 @@ On-board LED:
 | LED | Meaning |
 |-----|---------|
 | slow blink (1 Hz) | waiting for a computer to connect |
-| fast blink (5 Hz) | connected, but the IMU is missing |
+| fast blink (10 Hz) | connected, but the IMU is missing |
 | on | connected and the IMU works |
+
+Code sends input through `ble_hid.h`; each call returns at once, `true` if
+the input was queued (it reaches the computer within a few ms):
+
+```c
+ble_hid_type('a');                       // a-z, A-Z (adds shift), ' ', '.', '\n' = Enter, '\b' = Backspace
+ble_hid_mouse_move(dx, dy);              // mouse counts, +x right, +y down
+ble_hid_mouse_click(BLE_HID_BUTTON_LEFT);
+```
 
 ## Missing IMU
 
@@ -52,11 +61,8 @@ sending for 500 ms, `imu.ok` goes false, all IMU values are cleared, and the
 Pico looks for it again every second (well under 1 ms per try while nothing
 is wired). It reconnects on its own when the IMU comes back.
 
-`IMU_REQUIRED` in `4607FinalProject.c` picks what happens meanwhile:
-
-- `0` (testing): everything that doesn't need the IMU keeps working
-- `1`: no keys or mouse input are sent until the IMU is back; Bluetooth stays
-  connected
+Bluetooth and the serial console keep working meanwhile. Code whose input
+depends on the IMU (letters, air mouse) should check `imu.ok` before sending.
 
 ## Serial output and test console
 
@@ -71,7 +77,7 @@ Typed into the serial monitor:
 | Mode | Keys |
 |------|------|
 | command (default) | `w` `a` `s` `d` move the cursor, `l` / `r` click, `z` re-zeros the heading (the direction the fingers point becomes "away") |
-| type | every character is typed on the connected computer |
+| type | letters, space, `.`, Enter and Backspace are typed on the connected computer |
 
 `` ` `` (backtick) switches between the two modes.
 
@@ -104,10 +110,10 @@ zeros the heading, `SPACE` drops a marker, `q` stops and saves to
 
 | File | What it does |
 |------|--------------|
-| `4607FinalProject.c` | `main()`: wiring config, start-up, `IMU_REQUIRED`, LED, serial console, main loop |
+| `4607FinalProject.c` | `main()`: IMU wiring, start-up, main loop, serial test console, LED, serial screen / CSV (`OUTPUT_CSV`) |
 | `imu.c` / `imu.h` | Which IMU reports are on; reads the IMU, finds/loses it, works out hand pose and stillness, prints / CSV |
 | `bno08x.c` / `bno08x.h` | Minimal BNO08x driver: I2C + reset pin glue for the SH-2 library |
-| `ble_hid.c` / `ble_hid.h` | Bluetooth LE keyboard + mouse (from the BTstack HOG demos) |
+| `ble_hid.c` / `ble_hid.h` | Bluetooth LE keyboard + mouse: letters, mouse moves, clicks (from the BTstack HOG demos) |
 | `glove_gatt.gatt` | The BLE services; CMake turns it into `glove_gatt.h` |
 | `btstack_config.h` | BTstack build options (BLE peripheral only) |
 | `sh2/` | CEVA (Hillcrest) SH-2 sensor hub library, unmodified, Apache-2.0 (see `sh2/include/NOTICE.txt`) |

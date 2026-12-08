@@ -37,8 +37,9 @@ void ble_hid_init(void);
 
 ble_hid_state_t ble_hid_state(void);
 
-// Queue one key press + release for an ASCII character (US layout, shift
-// added for capitals and symbols, '\n' or '\r' = Enter, '\b' = Backspace).
+// Queue one key press + release for an ASCII character. Only these have a key:
+// 'a'..'z', 'A'..'Z' (shift added), ' ', '.', '\n' or '\r' = Enter,
+// '\b' or 0x7f (DEL) = Backspace.
 // Returns false if not READY, the queue is full, or c has no key.
 bool ble_hid_type(char c);
 

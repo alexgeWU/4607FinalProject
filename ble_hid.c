@@ -236,42 +236,69 @@ static void send_next(void) {
 }
 
 // ---------------------------------------------------------------------------
-// ASCII -> HID key code (US layout). The index in each table is the key code;
-// 0 = no key.
+// ASCII -> HID key code, from hog_keyboard_demo.c. The index in each table is
+// the key code; CHAR_ILLEGAL = no character on that key. Cut down to what the
+// glove types: letters, Enter, Backspace, space and '.'.
 // ---------------------------------------------------------------------------
-static const char k_keytable_us[] = {
-    0, 0, 0, 0,                                                         /*  0-3  */
+#define CHAR_ILLEGAL     0xff
+#define CHAR_RETURN     '\n'
+#define CHAR_BACKSPACE   0x7f
+
+// Simplified US Keyboard with Shift modifier
+
+/**
+ * English (US)
+ */
+static const uint8_t keytable_us_none [] = {
+    CHAR_ILLEGAL, CHAR_ILLEGAL, CHAR_ILLEGAL, CHAR_ILLEGAL,             /*   0-3 */
     'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j',                   /*  4-13 */
     'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't',                   /* 14-23 */
     'u', 'v', 'w', 'x', 'y', 'z',                                       /* 24-29 */
-    '1', '2', '3', '4', '5', '6', '7', '8', '9', '0',                   /* 30-39 */
-    '\n', 27 /* Esc */, '\b', '\t', ' ',                                /* 40-44 */
-    '-', '=', '[', ']', '\\', 0, ';', '\'', '`', ',',                   /* 45-54 */
-    '.', '/',                                                           /* 55-56 */
+    CHAR_ILLEGAL, CHAR_ILLEGAL, CHAR_ILLEGAL, CHAR_ILLEGAL, CHAR_ILLEGAL, /* 30-34 */
+    CHAR_ILLEGAL, CHAR_ILLEGAL, CHAR_ILLEGAL, CHAR_ILLEGAL, CHAR_ILLEGAL, /* 35-39 */
+    CHAR_RETURN, CHAR_ILLEGAL, CHAR_BACKSPACE, CHAR_ILLEGAL, ' ',       /* 40-44 */
+    CHAR_ILLEGAL, CHAR_ILLEGAL, CHAR_ILLEGAL, CHAR_ILLEGAL, CHAR_ILLEGAL, /* 45-49 */
+    CHAR_ILLEGAL, CHAR_ILLEGAL, CHAR_ILLEGAL, CHAR_ILLEGAL, CHAR_ILLEGAL, /* 50-54 */
+    '.',                                                                /* 55    */
 };
 
-static const char k_keytable_us_shift[] = {
-    0, 0, 0, 0,                                                         /*  0-3  */
+static const uint8_t keytable_us_shift[] = {
+    CHAR_ILLEGAL, CHAR_ILLEGAL, CHAR_ILLEGAL, CHAR_ILLEGAL,             /*  0-3  */
     'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J',                   /*  4-13 */
     'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T',                   /* 14-23 */
     'U', 'V', 'W', 'X', 'Y', 'Z',                                       /* 24-29 */
-    '!', '@', '#', '$', '%', '^', '&', '*', '(', ')',                   /* 30-39 */
-    0, 0, 0, 0, 0,                                                      /* 40-44 */
-    '_', '+', '{', '}', '|', 0, ':', '"', '~', '<',                     /* 45-54 */
-    '>', '?',                                                           /* 55-56 */
+    CHAR_ILLEGAL, CHAR_ILLEGAL, CHAR_ILLEGAL, CHAR_ILLEGAL, CHAR_ILLEGAL, /* 30-34 */
+    CHAR_ILLEGAL, CHAR_ILLEGAL, CHAR_ILLEGAL, CHAR_ILLEGAL, CHAR_ILLEGAL, /* 35-39 */
+    CHAR_RETURN, CHAR_ILLEGAL, CHAR_BACKSPACE, CHAR_ILLEGAL, ' ',       /* 40-44 */
+    CHAR_ILLEGAL, CHAR_ILLEGAL, CHAR_ILLEGAL, CHAR_ILLEGAL, CHAR_ILLEGAL, /* 45-49 */
+    CHAR_ILLEGAL, CHAR_ILLEGAL, CHAR_ILLEGAL, CHAR_ILLEGAL, CHAR_ILLEGAL, /* 50-54 */
+    CHAR_ILLEGAL,                                                       /* 55: shift + '.' = '>' */
 };
 
-#define MODIFIER_LEFT_SHIFT 0x02
+// HID Keyboard lookup
+static int lookup_keycode(uint8_t character, const uint8_t * table, int size, uint8_t * keycode){
+    int i;
+    for (i=0;i<size;i++){
+        if (table[i] != character) continue;
+        *keycode = i;
+        return 1;
+    }
+    return 0;
+}
 
-static bool lookup_key(char c, hid_key_t *out) {
-    if (c == 0) return false;
-    if (c == '\r') c = '\n';
-    if (c == 0x7f) c = '\b';   // many serial monitors send DEL for Backspace
-    for (unsigned i = 0; i < sizeof k_keytable_us; i++)
-        if (k_keytable_us[i] == c) { *out = (hid_key_t){ 0, (uint8_t)i }; return true; }
-    for (unsigned i = 0; i < sizeof k_keytable_us_shift; i++)
-        if (k_keytable_us_shift[i] == c) { *out = (hid_key_t){ MODIFIER_LEFT_SHIFT, (uint8_t)i }; return true; }
-    return false;
+static int keycode_and_modifer_us_for_character(uint8_t character, uint8_t * keycode, uint8_t * modifier){
+    int found;
+    found = lookup_keycode(character, keytable_us_none, sizeof(keytable_us_none), keycode);
+    if (found) {
+        *modifier = 0;  // none
+        return 1;
+    }
+    found = lookup_keycode(character, keytable_us_shift, sizeof(keytable_us_shift), keycode);
+    if (found) {
+        *modifier = 2;  // shift
+        return 1;
+    }
+    return 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -283,8 +310,14 @@ ble_hid_state_t ble_hid_state(void) {
 }
 
 bool ble_hid_type(char c) {
+    uint8_t character = (uint8_t)c;
+    // Serial monitors send '\r' for Enter and '\b' (or DEL) for Backspace
+    if (character == '\r') character = CHAR_RETURN;
+    if (character == '\b') character = CHAR_BACKSPACE;
+    if (character == CHAR_ILLEGAL) return false;   // would match an unused table slot
+
     hid_key_t k;
-    if (!lookup_key(c, &k)) return false;
+    if (!keycode_and_modifer_us_for_character(character, &k.keycode, &k.modifier)) return false;
     lock();
     bool ok = s_state == BLE_HID_READY && s_key_count < KEY_QUEUE_SIZE;
     if (ok) {

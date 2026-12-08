@@ -35,7 +35,12 @@ pico_sdk_init()
 
 # Add executable. Default name is the project name, version 0.1
 
-add_executable(4607FinalProject 4607FinalProject.c bno08x.c imu.c ble_hid.c )
+add_executable(4607FinalProject
+        4607FinalProject.c
+        imu.c
+        bno08x.c
+        ble_hid.c
+)
 
 # CEVA SH2 driver (plain C) used by bno08x.c
 add_subdirectory(sh2)
